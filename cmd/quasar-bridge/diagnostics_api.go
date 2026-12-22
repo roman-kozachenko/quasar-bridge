@@ -23,6 +23,7 @@ import (
 	"github.com/skrashevich/quasar-bridge/internal/bridge"
 	"github.com/skrashevich/quasar-bridge/internal/dialogue"
 	"github.com/skrashevich/quasar-bridge/internal/journal"
+	"github.com/skrashevich/quasar-bridge/internal/llm"
 )
 
 type diagnosticControl struct {
@@ -249,7 +250,15 @@ func registerDiagnosticsAPI(mux *http.ServeMux, control diagnosticControl) {
 			}
 			// Runtime implementations may return URLs, paths or provider text in
 			// errors. Keep diagnostics useful without copying those into logs.
-			slog.Warn("diagnostic_query_failed", "route", result.Route, "timeout", errors.Is(err, context.DeadlineExceeded), "error_type", fmt.Sprintf("%T", err))
+			attrs := []any{"route", result.Route, "timeout", errors.Is(err, context.DeadlineExceeded), "error_type", fmt.Sprintf("%T", err)}
+			if cause := errors.Unwrap(err); cause != nil {
+				attrs = append(attrs, "cause_type", fmt.Sprintf("%T", cause))
+			}
+			// Only the numeric status and the parameter name are logged, never the provider body.
+			if failure, ok := errors.AsType[*llm.HTTPError](err); ok {
+				attrs = append(attrs, "llm_http_status", failure.StatusCode, "llm_parameter", failure.Parameter)
+			}
+			slog.Warn("diagnostic_query_failed", attrs...)
 			writeDiagnosticError(w, status, "Diagnostic query failed; inspect the operational log")
 			return
 		}
